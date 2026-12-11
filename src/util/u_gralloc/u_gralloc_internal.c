@@ -3,6 +3,8 @@
  *
  * Copyright © 2021, Google Inc.
  * Copyright (C) 2023 Roman Stratiienko (r.stratiienko@gmail.com)
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ * (RGB_888 buffers)
  * SPDX-License-Identifier: MIT
  */
 
@@ -98,6 +100,9 @@ get_hal_format_bpp(int native)
    case HAL_PIXEL_FORMAT_DEPTH_32F:
       bpp = 4;
       break;
+   case HAL_PIXEL_FORMAT_RGB_888:
+      bpp = 3;
+      break;
    case HAL_PIXEL_FORMAT_RGB_565:
    case HAL_PIXEL_FORMAT_DEPTH_16:
       bpp = 2;
@@ -136,6 +141,9 @@ get_fourcc_from_hal_format(int native)
       return DRM_FORMAT_ABGR16161616F;
    case HAL_PIXEL_FORMAT_RGBA_1010102:
       return DRM_FORMAT_ABGR2101010;
+   case HAL_PIXEL_FORMAT_RGB_888:
+      /* R, G, B bytes in memory, as minigbm allocates it */
+      return DRM_FORMAT_BGR888;
    /* DRM has no fourcc for depth/stencil; map to size-equivalent single/
     * dual-channel placeholders so AHB import flows can proceed.  Drivers
     * resolve the real format from the VkImage create info, not from this

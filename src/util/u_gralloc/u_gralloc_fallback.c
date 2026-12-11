@@ -2,6 +2,8 @@
  * Mesa 3-D graphics library
  *
  * Copyright © 2021, Google Inc.
+ * Copyright © 2026 weimings <12570243+weimings@users.noreply.github.com>
+ *   (MESA_GRALLOC_LINEAR)
  * SPDX-License-Identifier: MIT
  */
 
@@ -12,6 +14,7 @@
 #include "drm-uapi/drm_fourcc.h"
 #include "util/log.h"
 #include "util/macros.h"
+#include "util/u_debug.h"
 #include "util/u_memory.h"
 
 #include <dlfcn.h>
@@ -143,6 +146,12 @@ fallback_gralloc_get_buffer_info(struct u_gralloc *gralloc,
 
    out->drm_fourcc = drm_fourcc;
    out->modifier = DRM_FORMAT_MOD_INVALID;
+   /* Devices whose gralloc only allocates linear buffers (e.g. minigbm on a
+    * dumb-buffer KMS device) can say so with vendor.mesa.gralloc.linear=1;
+    * Vulkan drivers then get an explicit modifier they can import.
+    */
+   if (debug_get_bool_option("MESA_GRALLOC_LINEAR", false))
+      out->modifier = DRM_FORMAT_MOD_LINEAR;
    out->num_planes = num_planes;
    out->fds[0] = hnd->handle->data[0];
    out->strides[0] = stride;
