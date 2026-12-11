@@ -6,7 +6,7 @@
  * Copyright © 2016 Bas Nieuwenhuizen
  * Copyright © 2015 Intel Corporation
  * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
- *   (keep the waits of submits that have no batch)
+ *   (keep the waits of submits that have no batch; SYNCOBJ_TRANSFER fallback)
  *
  * SPDX-License-Identifier: MIT
  */
@@ -35,6 +35,9 @@
 #include "drm-uapi/panfrost_drm.h"
 
 #include "util/libsync.h"
+
+static void panvk_queue_transfer_sync(struct panvk_gpu_queue *queue,
+                                      uint32_t syncobj);
 
 /* Report a job the kernel flagged as failed (fault or scheduler timeout), and
  * stop tracking the jobs once they have all signaled. */
@@ -326,6 +329,13 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
          };
 
          ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_SYNCOBJ_TRANSFER, &xfer);
+         /* SYNCOBJ_TRANSFER needs DRIVER_SYNCOBJ_TIMELINE, which mainline
+          * panfrost does not advertise. Both syncobjs are binary, so moving
+          * the fence through a sync file does the same. */
+         if (ret && errno == EOPNOTSUPP) {
+            panvk_queue_transfer_sync(queue, xfer.dst_handle);
+            ret = 0;
+         }
          if (ret)
             return vk_queue_set_lost(&queue->vk,
                                      "SYNCOBJ_TRANSFER failed: %m");
