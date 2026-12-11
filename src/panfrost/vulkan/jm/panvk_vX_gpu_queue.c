@@ -5,6 +5,8 @@
  * Copyright © 2016 Red Hat.
  * Copyright © 2016 Bas Nieuwenhuizen
  * Copyright © 2015 Intel Corporation
+ * Copyright 2026 weimings <12570243+weimings@users.noreply.github.com>
+ *   (keep the waits of submits that have no batch)
  *
  * SPDX-License-Identifier: MIT
  */
@@ -390,6 +392,53 @@ panvk_queue_transfer_sync(struct panvk_gpu_queue *queue, uint32_t syncobj)
    close(handle.fd);
 }
 
+/*
+ * Wait semaphores only reach the kernel as in_syncs of a job. A submit that
+ * waits but has no batch to run (no command buffer, or only empty ones)
+ * would drop them: the signal semaphores and later submits would only see
+ * queue->sync. Merge the waits into queue->sync instead.
+ */
+static void
+panvk_queue_merge_waits(struct panvk_gpu_queue *queue, const uint32_t *syncobjs,
+                        unsigned count)
+{
+   struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+   struct drm_syncobj_handle handle = {
+      .handle = queue->sync,
+      .flags = DRM_SYNCOBJ_HANDLE_TO_FD_FLAGS_EXPORT_SYNC_FILE,
+      .fd = -1,
+   };
+   ASSERTED int ret;
+   int merged;
+
+   ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &handle);
+   assert(!ret);
+   merged = handle.fd;
+
+   for (unsigned i = 0; i < count; i++) {
+      struct drm_syncobj_handle wait = {
+         .handle = syncobjs[i],
+         .flags = DRM_SYNCOBJ_HANDLE_TO_FD_FLAGS_EXPORT_SYNC_FILE,
+         .fd = -1,
+      };
+
+      ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD, &wait);
+      assert(!ret);
+
+      int fd = sync_merge("panvk", merged, wait.fd);
+      assert(fd >= 0);
+      close(wait.fd);
+      close(merged);
+      merged = fd;
+   }
+
+   handle.fd = merged;
+   handle.flags = DRM_SYNCOBJ_FD_TO_HANDLE_FLAGS_IMPORT_SYNC_FILE;
+   ret = pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE, &handle);
+   assert(!ret);
+   close(merged);
+}
+
 static void
 panvk_add_wait_event_syncobjs(struct panvk_batch *batch, uint32_t *in_fences,
                               unsigned *nr_in_fences)
@@ -462,11 +511,14 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
       semaphores[i + 1] = syncobj->syncobj;
    }
 
+   bool submitted = false;
+
    for (uint32_t j = 0; j < submit->command_buffer_count; ++j) {
       struct panvk_cmd_buffer *cmdbuf =
          container_of(submit->command_buffers[j], struct panvk_cmd_buffer, vk);
 
       list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node) {
+         submitted = true;
          /* FIXME: should be done at the batch level */
          unsigned nr_bos = panvk_pool_num_bos(&cmdbuf->desc_pool) +
                            panvk_pool_num_bos(&cmdbuf->varying_pool) +
@@ -530,6 +582,9 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
          panvk_signal_event_syncobjs(queue, batch);
       }
    }
+
+   if (!submitted && submit->wait_count)
+      panvk_queue_merge_waits(queue, &semaphores[1], submit->wait_count);
 
    /* Transfer the out fence to signal semaphores */
    for (unsigned i = 0; i < submit->signal_count; i++) {
