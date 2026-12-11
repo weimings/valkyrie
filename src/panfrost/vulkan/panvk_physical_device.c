@@ -2,6 +2,8 @@
  * Copyright © 2021 Collabora Ltd.
  * Copyright © 2026 Google LLC
  * Copyright © 2026 Arm Ltd.
+ * Copyright © 2026 weimings <12570243+weimings@users.noreply.github.com>
+ *   (two queues on v9 Android builds)
  *
  * Derived from tu_device.c which is:
  * Copyright © 2016 Red Hat.
@@ -14,6 +16,7 @@
 #include <sys/stat.h>
 
 #include "util/disk_cache.h"
+#include "util/detect_os.h"
 #include "util/os_misc.h"
 #include "util/u_atomic.h"
 #include "git_sha1.h"
@@ -578,7 +581,11 @@ panvk_GetPhysicalDeviceQueueFamilyProperties2(
                 : 0),
          /* On v10+ we can support up to 127 queues but this causes timeout on
             some CTS tests */
-         .queueCount = arch >= 10 ? 2 : 1,
+         /* Android's HWUI (VulkanManager) aborts unless the graphics
+          * family has at least two queues. JM queues each have their own
+          * syncobj, so expose two on v9 Android builds as well.
+          */
+         .queueCount = (arch >= 10 || (DETECT_OS_ANDROID && arch == 9)) ? 2 : 1,
          .timestampValidBits =
             (arch == 7 || arch >= 9) &&
                   physical_device->kmod.dev->props.gpu_can_query_timestamp
